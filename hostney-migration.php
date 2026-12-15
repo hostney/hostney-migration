@@ -56,6 +56,10 @@ class Hostney_Migration {
         // 1.0.8: removes a fast-transfer part folder nothing asks for any more.
         add_action( Hostney_FS_Archive::SWEEP_HOOK, array( 'Hostney_FS_Archive', 'sweep' ) );
 
+        // 1.0.8: a chunk of a fast-transfer part asked for raw goes out as bytes,
+        // before the base64 wrap below (which then leaves it alone).
+        add_filter( 'rest_pre_serve_request', array( $this, 'maybe_serve_raw_part' ), 5, 4 );
+
         // Base64-wrap migration REST API responses to bypass WAF/ModSec inspection
         add_filter( 'rest_pre_serve_request', array( $this, 'maybe_base64_wrap_response' ), 10, 4 );
 
@@ -89,6 +93,46 @@ class Hostney_Migration {
     }
 
     /**
+     * Send a fast-transfer part's chunk as raw bytes (1.0.8).
+     *
+     * POST /fs/archive/read with `raw: true` answers with the bytes themselves -
+     * no JSON, no base64 (which made a part a third larger, then the wrap below
+     * made it larger again). What a JSON answer carries goes in headers:
+     * X-Hostney-Part: raw, -Offset, -Length, -Size and -Checksum (md5 of these
+     * bytes). Read straight from the part file, never held whole in memory.
+     * A part is compressed tar: nothing a WAF looks for. Where something in
+     * front of the site still refuses or alters it, Hostney sees the headers
+     * missing or the checksum wrong and asks for base64 chunks again.
+     */
+    public function maybe_serve_raw_part( $served, $result, $request, $server ) {
+        if ( $served || ! ( $result instanceof WP_REST_Response ) ) {
+            return $served;
+        }
+        if ( '/hostney-migrate/v1/fs/archive/read' !== $request->get_route() || true !== $request->get_param( 'raw' ) ) {
+            return $served;
+        }
+        $data = $result->get_data();
+        if ( ! is_array( $data ) || ! isset( $data['raw_range'] ) || ! is_array( $data['raw_range'] ) ) {
+            return $served;
+        }
+        $range = $data['raw_range'];
+
+        nocache_headers();
+        header( 'Content-Type: application/octet-stream' );
+        header( 'X-Content-Type-Options: nosniff' );
+        header( 'Content-Length: ' . intval( $range['length'] ) );
+        header( 'X-Hostney-Part: raw' );
+        header( 'X-Hostney-Part-Offset: ' . intval( $range['offset'] ) );
+        header( 'X-Hostney-Part-Length: ' . intval( $range['length'] ) );
+        header( 'X-Hostney-Part-Size: ' . intval( $range['size'] ) );
+        header( 'X-Hostney-Part-Checksum: ' . preg_replace( '/[^a-f0-9]/', '', (string) $range['checksum'] ) );
+
+        Hostney_FS_Archive::send_range( $range['path'], intval( $range['offset'] ), intval( $range['length'] ) );
+
+        return true;
+    }
+
+    /**
      * Base64-wrap REST API responses for hostney-migrate routes.
      *
      * WAFs (ModSecurity, Wordfence, Imunify, Cloudflare) inspect response bodies
@@ -97,6 +141,11 @@ class Hostney_Migration {
      * JSON response in base64 so WAFs see harmless text instead.
      */
     public function maybe_base64_wrap_response( $served, $result, $request, $server ) {
+        // Already sent (a raw part chunk, 1.0.8): wrapping it would add a second body.
+        if ( $served ) {
+            return $served;
+        }
+
         // Only apply to our migration endpoints
         $route = $request->get_route();
         if ( strpos( $route, '/hostney-migrate/v1/' ) === false ) {

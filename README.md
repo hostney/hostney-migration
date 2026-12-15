@@ -65,7 +65,7 @@ All endpoints are under the `hostney-migrate/v1` namespace and require valid aut
 | POST | `/fs/scan` | Since 1.0.7: one page of the file list; body `{ "cursor": "", "limit": 5000 }`, answer `done` and `next_cursor` |
 | POST | `/fs/read` | Reads a file chunk at a given byte offset, returns base64-encoded data with MD5 checksum |
 | POST | `/fs/archive/build` | Since 1.0.8 (feature `file_archive`): packs the next files into one part; body `{ "cursor": "", "max_bytes": 134217728 }`, answer `part` (`id`, `size`, `sha256`, `compression`, `files`, `bytes`), `done`, `next_cursor`, `changed` |
-| POST | `/fs/archive/read` | Since 1.0.8: a chunk of the current part; body `{ "part": "<id>", "offset": 0, "length": 2097152 }`, the same answer as `/fs/read` |
+| POST | `/fs/archive/read` | Since 1.0.8: a chunk of the current part; body `{ "part": "<id>", "offset": 0, "length": 2097152 }`, the same answer as `/fs/read` (up to 5 MB); with `"raw": true` the bytes themselves (up to 32 MB), `X-Hostney-Part: raw` and `X-Hostney-Part-Offset` / `-Length` / `-Size` / `-Checksum` (md5) headers |
 | POST | `/fs/archive/drop` | Since 1.0.8: deletes the current part (`{ "part": "<id>" }`) or the whole part folder (`{ "all": true }`) |
 | POST | `/disconnect` | Deletes the stored token; body `{ "reason": "completed" }` (or `failed`, `cancelled`, `revoked`, `expired`) is shown on the admin screen |
 

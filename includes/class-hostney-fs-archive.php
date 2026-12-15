@@ -67,6 +67,12 @@ class Hostney_FS_Archive {
     const PART_BYTES_MAX     = 536870912; // 512 MB
 
     /**
+     * Most bytes one raw chunk of a part may carry (POST /fs/archive/read with
+     * raw: true). Sent from the file as it is read, never held whole in memory.
+     */
+    const RAW_READ_MAX = 33554432; // 32 MB
+
+    /**
      * Seconds a build may spend before it closes the part. Well under the
      * timeouts of the proxies sites sit behind (Cloudflare gives up after 100).
      */
@@ -346,6 +352,83 @@ class Hostney_FS_Archive {
             'file_size' => $size,
             'checksum'  => md5( $data ),
         );
+    }
+
+    /**
+     * Where a raw chunk of the current part lies, with the md5 of its bytes - what
+     * Hostney_Migration::maybe_serve_raw_part() sends as headers before the bytes.
+     *
+     * @param string $id     The part's id from build_part().
+     * @param int    $offset
+     * @param int    $length
+     * @return array|WP_Error { path, offset, length, size, checksum }
+     */
+    public function raw_range( $id, $offset, $length ) {
+        $path = self::part_path( $id );
+        if ( is_wp_error( $path ) ) {
+            return $path;
+        }
+
+        $size   = filesize( $path );
+        $offset = max( 0, intval( $offset ) );
+        $length = $offset >= $size ? 0 : min( intval( $length ), $size - $offset );
+
+        $checksum = '';
+        if ( $length > 0 ) {
+            // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- byte-offset reads; WP_Filesystem has none
+            $handle = fopen( $path, 'rb' );
+            if ( ! $handle ) {
+                return new WP_Error( 'open_failed', __( 'Failed to open file.', 'hostney-migration' ), array( 'status' => 500 ) );
+            }
+            fseek( $handle, $offset );
+            $context = hash_init( 'md5' );
+            $hashed  = hash_update_stream( $context, $handle, $length );
+            // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
+            fclose( $handle );
+            if ( $hashed !== $length ) {
+                return new WP_Error( 'read_failed', __( 'Failed to read file.', 'hostney-migration' ), array( 'status' => 500 ) );
+            }
+            $checksum = hash_final( $context );
+        }
+
+        return array(
+            'path'     => $path,
+            'offset'   => $offset,
+            'length'   => $length,
+            'size'     => $size,
+            'checksum' => $checksum,
+        );
+    }
+
+    /**
+     * Send part bytes straight from the file, a piece at a time.
+     *
+     * @param string $path   A part file (from raw_range()).
+     * @param int    $offset
+     * @param int    $length
+     */
+    public static function send_range( $path, $offset, $length ) {
+        if ( $length <= 0 ) {
+            return;
+        }
+        // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- streamed to the client
+        $handle = fopen( $path, 'rb' );
+        if ( ! $handle ) {
+            return;
+        }
+        fseek( $handle, $offset );
+        $left = $length;
+        while ( $left > 0 ) {
+            // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fread
+            $data = fread( $handle, min( self::COPY_BYTES, $left ) );
+            if ( false === $data || '' === $data ) {
+                break;
+            }
+            echo $data; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- the part's own bytes, sent as application/octet-stream
+            $left -= strlen( $data );
+        }
+        // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
+        fclose( $handle );
     }
 
     /**

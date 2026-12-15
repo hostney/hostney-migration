@@ -339,20 +339,31 @@ class Hostney_REST_API {
 
     /**
      * POST /fs/archive/read - Read a chunk of the current part (1.0.8)
-     * Body: { part, offset, length }
+     * Body: { part, offset, length, raw }
+     *
+     * `raw: true` answers with the bytes themselves, up to RAW_READ_MAX at a time
+     * (Hostney_Migration::maybe_serve_raw_part()); without it, base64 in JSON
+     * like a file chunk, up to 5 MB.
      */
     public function read_archive_part( $request ) {
         $this->set_nocache_headers();
         $this->raise_memory_limit();
         $offset = intval( $request->get_param( 'offset' ) );
         $length = intval( $request->get_param( 'length' ) );
+        $raw    = true === $request->get_param( 'raw' );
 
-        if ( $length <= 0 || $length > 5242880 ) { // Max 5MB, as for a file
+        $max = $raw ? Hostney_FS_Archive::RAW_READ_MAX : 5242880; // Max 5MB in JSON, as for a file
+        if ( $length <= 0 || $length > $max ) {
             $length = 2097152;
         }
 
         $archive = new Hostney_FS_Archive();
-        $result  = $archive->read_part( $request->get_param( 'part' ), $offset, $length );
+        if ( $raw ) {
+            $range = $archive->raw_range( $request->get_param( 'part' ), $offset, $length );
+            return is_wp_error( $range ) ? $range : rest_ensure_response( array( 'raw_range' => $range ) );
+        }
+
+        $result = $archive->read_part( $request->get_param( 'part' ), $offset, $length );
 
         return is_wp_error( $result ) ? $result : rest_ensure_response( $result );
     }
