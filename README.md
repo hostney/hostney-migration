@@ -64,6 +64,9 @@ All endpoints are under the `hostney-migrate/v1` namespace and require valid aut
 | GET | `/fs/scan` | Scans the WordPress filesystem and returns a full file list with metadata |
 | POST | `/fs/scan` | Since 1.0.7: one page of the file list; body `{ "cursor": "", "limit": 5000 }`, answer `done` and `next_cursor` |
 | POST | `/fs/read` | Reads a file chunk at a given byte offset, returns base64-encoded data with MD5 checksum |
+| POST | `/fs/archive/build` | Since 1.0.8 (feature `file_archive`): packs the next files into one part; body `{ "cursor": "", "max_bytes": 134217728 }`, answer `part` (`id`, `size`, `sha256`, `compression`, `files`, `bytes`), `done`, `next_cursor`, `changed` |
+| POST | `/fs/archive/read` | Since 1.0.8: a chunk of the current part; body `{ "part": "<id>", "offset": 0, "length": 2097152 }`, the same answer as `/fs/read` |
+| POST | `/fs/archive/drop` | Since 1.0.8: deletes the current part (`{ "part": "<id>" }`) or the whole part folder (`{ "all": true }`) |
 | POST | `/disconnect` | Deletes the stored token; body `{ "reason": "completed" }` (or `failed`, `cancelled`, `revoked`, `expired`) is shown on the admin screen |
 
 ### Authentication headers
@@ -102,6 +105,14 @@ Since 1.0.7 the list can also be read in pages (`POST /fs/scan`). Each folder's 
 `/status` reports `layout.problem` when the site's content, plugins, must-use plugins or uploads folder is not in its standard place inside the WordPress folder (`content_outside`, `content_renamed`, `plugins_elsewhere`, `mu_plugins_elsewhere`, `uploads_elsewhere`). Such a site cannot be copied folder for folder, and Hostney refuses it at Connect.
 
 File content is read in chunks of up to 5MB per request. Each chunk response includes the byte offset, actual bytes read, total file size, and an MD5 checksum of the chunk data for integrity verification.
+
+### Fast transfer (1.0.8)
+
+One request per file costs a WordPress start-up per file. When `/status` lists the `file_archive` feature, Hostney can ask for the files packed into parts instead. `POST /fs/archive/build` walks the site in the order of the paged file list, strictly after `cursor`, and packs files into one POSIX tar archive (ustar, with a pax `path` record for a name longer than 100 bytes or not plain ASCII), gzip-compressed at level 1 when zlib is available. A part ends at `max_bytes` of files (4 MB to 512 MB, default 128 MB) or after 20 seconds, never in the middle of a file, and `next_cursor` is the last path it walked. It leaves out folders, files larger than 64 MB and files it cannot open: those are copied with `/fs/read` as before. A file that changed while it was packed is listed in `changed` (the part holds a damaged copy, which Hostney discards and reads again on its own).
+
+Only one part exists at a time: a build deletes any earlier part first, so the server needs room for one part and never for a copy of the site. A build checks `disk_free_space()` where PHP may call it, and any short write (a full disk or quota) ends the build with `archive_no_space` (HTTP 507); Hostney then copies the remaining files one by one. Building again from the same cursor packs the same files, which is how Hostney recovers a part that went missing.
+
+Parts live in a folder named `hostney-migration-<32 random hex>`, in the folder above the WordPress folder when PHP may write there, else in wp-content (where the file list leaves it out). It carries deny rules for Apache and IIS and an empty `index.php`; the folder is 0700 and every part 0600. It is deleted on `POST /fs/archive/drop { "all": true }`, whenever the connection ends (`/disconnect`, expiry, Disconnect, deactivation), and by WP-Cron two hours after the last part was built.
 
 ## Requirements
 

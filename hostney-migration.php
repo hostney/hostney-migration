@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Hostney Migration
  * Description: Migrate your WordPress site to Hostney hosting. Paste your migration token and the Hostney worker will pull your data automatically.
- * Version: 1.0.7
+ * Version: 1.0.8
  * Author: Hostney
  * Author URI: https://www.hostney.com
  * License: GPL v2 or later
@@ -16,7 +16,7 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
-define( 'HOSTNEY_MIGRATION_VERSION', '1.0.7' );
+define( 'HOSTNEY_MIGRATION_VERSION', '1.0.8' );
 define( 'HOSTNEY_MIGRATION_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'HOSTNEY_MIGRATION_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 // Override in wp-config.php: define( 'HOSTNEY_MIGRATION_API_BASE', 'https://dev.example.com/api/v2/public/plugin-migration' );
@@ -29,6 +29,7 @@ require_once HOSTNEY_MIGRATION_PLUGIN_DIR . 'includes/class-hostney-auth.php';
 require_once HOSTNEY_MIGRATION_PLUGIN_DIR . 'includes/class-hostney-rest-api.php';
 require_once HOSTNEY_MIGRATION_PLUGIN_DIR . 'includes/class-hostney-db-export.php';
 require_once HOSTNEY_MIGRATION_PLUGIN_DIR . 'includes/class-hostney-fs-export.php';
+require_once HOSTNEY_MIGRATION_PLUGIN_DIR . 'includes/class-hostney-fs-archive.php';
 require_once HOSTNEY_MIGRATION_PLUGIN_DIR . 'includes/class-hostney-metadata.php';
 
 /**
@@ -51,6 +52,9 @@ class Hostney_Migration {
         add_action( 'rest_api_init', array( $this, 'register_rest_routes' ) );
         add_action( 'wp_ajax_hostney_connect', array( $this, 'ajax_connect' ) );
         add_action( 'wp_ajax_hostney_disconnect', array( $this, 'ajax_disconnect' ) );
+
+        // 1.0.8: removes a fast-transfer part folder nothing asks for any more.
+        add_action( Hostney_FS_Archive::SWEEP_HOOK, array( 'Hostney_FS_Archive', 'sweep' ) );
 
         // Base64-wrap migration REST API responses to bypass WAF/ModSec inspection
         add_filter( 'rest_pre_serve_request', array( $this, 'maybe_base64_wrap_response' ), 10, 4 );

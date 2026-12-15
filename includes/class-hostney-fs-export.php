@@ -96,6 +96,11 @@ class Hostney_FS_Export {
         if ( ! self::is_content_root( $parent ) ) {
             return false;
         }
+        // 1.0.8: the fast transfer's own part folder (Hostney_FS_Archive) - a
+        // part must never be packed into the next one, or copied to Hostney.
+        if ( Hostney_FS_Archive::is_part_dir_name( $name ) ) {
+            return true;
+        }
         return in_array( $name, self::SKIP_IN_CONTENT_ROOT, true ) || 0 === strpos( $name, 'backup' );
     }
 

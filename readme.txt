@@ -4,7 +4,7 @@ Tags: migration, hosting, transfer, move, import
 Requires at least: 5.0
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.0.7
+Stable tag: 1.0.8
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -31,7 +31,7 @@ Hostney is managed hosting for WordPress, with bot protection, daily backups and
 **What gets migrated:**
 
 * All database tables (exported row-by-row with primary key pagination)
-* All WordPress files (transferred in chunks with checksum verification)
+* All WordPress files (packed into compressed parts, or transferred one by one in chunks, always with checksum verification)
 * File permissions and directory structure
 
 **What gets excluded automatically:**
@@ -63,7 +63,15 @@ No. The plugin exposes authenticated REST API endpoints that the Hostney worker 
 
 = Will my site go down during migration? =
 
-No. The plugin only reads your site's files and database. The one thing it ever writes is its own connection token, which it deletes when the migration is over. Your site continues to operate normally throughout the migration.
+No. The plugin only reads your site's files and database. It writes two things: its own connection token, and during a fast transfer one compressed part of your files at a time (see below). It deletes both when the migration is over. Your site continues to operate normally throughout the migration.
+
+= What is a fast transfer? =
+
+When you create the migration token in the Hostney control panel you choose how the files are copied. With a fast transfer the plugin packs your files into compressed parts, Hostney downloads a part and the plugin deletes it before packing the next one, so your server needs room for one part (up to about 128 MB) and never for a copy of the whole site. A site with many small files moves in minutes instead of hours. If your server has no room for a part, or cannot write one, Hostney carries on copying the files one by one, which works everywhere but is slower and depends on your current server's speed.
+
+= Where are the parts kept, and who can read them? =
+
+In a folder with a random name, outside your WordPress folder when your host allows it and in wp-content otherwise. The folder refuses visitors (rules for Apache and IIS, and an empty index page), and only Hostney can read a part, through the same signed requests as everything else. The folder is deleted when the migration is over, when the connection ends for any reason, when the plugin is deactivated, and on its own two hours after the last part was packed.
 
 = What data is sent to Hostney when I connect? =
 
@@ -90,6 +98,13 @@ No. When the migration completes, fails for good or is cancelled, and when its t
 Yes. The plugin supports optional base64 encoding of request and response bodies to prevent WAF false positives on SQL or PHP content in migration data. This is handled automatically by the Hostney worker.
 
 == Changelog ==
+
+= 1.0.8 =
+* Added: fast transfer. When you choose it in the Hostney control panel, the plugin packs
+  your files into compressed parts instead of sending them one by one. Only one part is
+  kept on your server at a time, in a folder visitors cannot open, and it is deleted as
+  soon as Hostney has it. Files larger than 64 MB, and anything that cannot be packed,
+  are still copied one by one.
 
 = 1.0.7 =
 * Fixed: files whose name contains two dots in a row (for example "Wait...what.jpg" or
@@ -174,6 +189,9 @@ Yes. The plugin supports optional base64 encoding of request and response bodies
 * Admin UI with system requirement checks
 
 == Upgrade Notice ==
+
+= 1.0.8 =
+Adds fast transfer: your files are packed into compressed parts, so a site with many small files moves in minutes instead of hours. Update before you migrate.
 
 = 1.0.7 =
 Copies files with two dots in their name, sends the file list of large sites in pages, and tells you at Connect when a multisite network or moved folders cannot be migrated. Update before you migrate.

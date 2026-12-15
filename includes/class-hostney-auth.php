@@ -114,6 +114,12 @@ class Hostney_Auth {
         delete_option( 'hostney_migration_status' );
         delete_option( 'hostney_migration_connected_at' );
 
+        // 1.0.8: a part of the fast transfer holds a copy of the site's files,
+        // wp-config.php included - it never outlives the connection.
+        if ( class_exists( 'Hostney_FS_Archive' ) ) {
+            Hostney_FS_Archive::remove_dir();
+        }
+
         if ( in_array( $reason, self::END_REASONS, true ) ) {
             update_option(
                 'hostney_migration_last_event',

@@ -58,6 +58,26 @@ class Hostney_REST_API {
             'permission_callback' => array( 'Hostney_Auth', 'validate_request' ),
         ) );
 
+        // 1.0.8: fast transfer - the files packed into parts (Hostney_FS_Archive).
+        // The worker asks for them only when /status lists the file_archive feature.
+        register_rest_route( $namespace, '/fs/archive/build', array(
+            'methods'             => 'POST',
+            'callback'            => array( $this, 'build_archive_part' ),
+            'permission_callback' => array( 'Hostney_Auth', 'validate_request' ),
+        ) );
+
+        register_rest_route( $namespace, '/fs/archive/read', array(
+            'methods'             => 'POST',
+            'callback'            => array( $this, 'read_archive_part' ),
+            'permission_callback' => array( 'Hostney_Auth', 'validate_request' ),
+        ) );
+
+        register_rest_route( $namespace, '/fs/archive/drop', array(
+            'methods'             => 'POST',
+            'callback'            => array( $this, 'drop_archive_part' ),
+            'permission_callback' => array( 'Hostney_Auth', 'validate_request' ),
+        ) );
+
         register_rest_route( $namespace, '/disconnect', array(
             'methods'             => 'POST',
             'callback'            => array( $this, 'disconnect' ),
@@ -107,8 +127,27 @@ class Hostney_REST_API {
             'layout'         => Hostney_FS_Export::layout(),
             'multisite'      => Hostney_Metadata::multisite_info(),
             'other_installs' => Hostney_DB_Export::other_install_prefixes( is_array( $table_names ) ? $table_names : array(), $wpdb->base_prefix ),
-            'features'       => array( 'scan_cursor' ),
+            'features'       => $this->features(),
+            // 1.0.8: how this server would pack the files for a fast transfer.
+            'archive'        => Hostney_FS_Archive::available()
+                ? array( 'compression' => Hostney_FS_Archive::compression() )
+                : null,
         ) );
+    }
+
+    /**
+     * What this version serves beyond the 1.0.0 routes. file_archive only where
+     * the server can keep a part (Hostney_FS_Archive::available()) - without it
+     * Hostney copies the files one by one, as before.
+     *
+     * @return string[]
+     */
+    private function features() {
+        $features = array( 'scan_cursor' );
+        if ( Hostney_FS_Archive::available() ) {
+            $features[] = 'file_archive';
+        }
+        return $features;
     }
 
     /**
@@ -270,6 +309,66 @@ class Hostney_REST_API {
         }
 
         return rest_ensure_response( $result );
+    }
+
+    /**
+     * POST /fs/archive/build - Pack the next part (1.0.8)
+     * Body: { cursor, max_bytes }
+     *
+     * `cursor` is '' for the first part, then the previous answer's
+     * next_cursor; the answer says `done` once every file is packed.
+     */
+    public function build_archive_part( $request ) {
+        $this->set_nocache_headers();
+        $this->raise_memory_limit();
+        $cursor    = $request->get_param( 'cursor' );
+        $max_bytes = intval( $request->get_param( 'max_bytes' ) );
+
+        if ( null !== $cursor && ! is_string( $cursor ) ) {
+            return new WP_Error( 'invalid_cursor', __( 'Invalid paging cursor.', 'hostney-migration' ), array( 'status' => 400 ) );
+        }
+        if ( $max_bytes <= 0 ) {
+            $max_bytes = Hostney_FS_Archive::PART_BYTES_DEFAULT;
+        }
+
+        $archive = new Hostney_FS_Archive();
+        $result  = $archive->build_part( null === $cursor ? '' : $cursor, $max_bytes );
+
+        return is_wp_error( $result ) ? $result : rest_ensure_response( $result );
+    }
+
+    /**
+     * POST /fs/archive/read - Read a chunk of the current part (1.0.8)
+     * Body: { part, offset, length }
+     */
+    public function read_archive_part( $request ) {
+        $this->set_nocache_headers();
+        $this->raise_memory_limit();
+        $offset = intval( $request->get_param( 'offset' ) );
+        $length = intval( $request->get_param( 'length' ) );
+
+        if ( $length <= 0 || $length > 5242880 ) { // Max 5MB, as for a file
+            $length = 2097152;
+        }
+
+        $archive = new Hostney_FS_Archive();
+        $result  = $archive->read_part( $request->get_param( 'part' ), $offset, $length );
+
+        return is_wp_error( $result ) ? $result : rest_ensure_response( $result );
+    }
+
+    /**
+     * POST /fs/archive/drop - Delete the current part, or every part (1.0.8)
+     * Body: { part } or { all: true }
+     */
+    public function drop_archive_part( $request ) {
+        $this->set_nocache_headers();
+        $all = true === $request->get_param( 'all' );
+
+        $archive = new Hostney_FS_Archive();
+        $result  = $archive->drop( $all ? '' : $request->get_param( 'part' ), $all );
+
+        return is_wp_error( $result ) ? $result : rest_ensure_response( $result );
     }
 
     /**
