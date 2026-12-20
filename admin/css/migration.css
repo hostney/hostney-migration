@@ -1,9 +1,10 @@
 /* Hostney Migration Plugin - Admin Styles
- * Design tokens from Hostney control panel (IBM Plex Sans, Ellie orange palette)
+ * Design tokens from Hostney control panel (Ellie orange palette)
  */
 
 /* ─── Font ─── */
-@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&display=swap');
+/* WordPress admin's own font stack: nothing is loaded from another site (1.0.9 -
+ * the screen used to fetch its font from Google Fonts on every visit). */
 
 /* ─── Reset WP admin defaults within our container ─── */
 .hostney-page-heading,
@@ -11,7 +12,7 @@
 #hostney-migration-container,
 #hostney-migration-container * {
     box-sizing: border-box;
-    font-family: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen-Sans, Ubuntu, Cantarell, 'Helvetica Neue', sans-serif;
 }
 
 #hostney-migration-container {
@@ -25,7 +26,7 @@
 }
 
 .hostney-page-heading h1 {
-    font-family: 'IBM Plex Sans', sans-serif !important;
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen-Sans, Ubuntu, Cantarell, 'Helvetica Neue', sans-serif !important;
     font-size: 16px !important;
     font-weight: 400 !important;
     color: #16191f;
@@ -105,7 +106,7 @@
 
 .hostney-form-group input[type="text"] {
     width: 100%;
-    font-family: 'IBM Plex Sans', monospace;
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen-Sans, Ubuntu, Cantarell, 'Helvetica Neue', sans-serif;
     font-size: 13px;
     padding: 9px 12px;
     border: 1px solid #8c8c94;
@@ -130,7 +131,7 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    font-family: 'IBM Plex Sans', sans-serif;
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen-Sans, Ubuntu, Cantarell, 'Helvetica Neue', sans-serif;
     font-size: 13px;
     font-weight: 500;
     padding: 8px 20px;

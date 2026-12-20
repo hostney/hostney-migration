@@ -24,11 +24,43 @@ class Hostney_DB_Export {
     const CURSOR_VERSION = 1;
 
     /**
+     * Most bytes of text one conversion query carries (see convert_to_utf8()).
+     */
+    const CONVERT_BATCH_BYTES = 1048576;
+
+    /**
+     * Character sets the connection may return text in that the database cannot
+     * convert a non-UTF-8 value from: the UTF-8 family (the value is broken in
+     * its own character set), no conversion at all, and the ones that are not
+     * ASCII-compatible.
+     */
+    const UNCONVERTIBLE_CHARSETS = array( 'utf8', 'utf8mb3', 'utf8mb4', 'binary', 'ucs2', 'utf16', 'utf16le', 'utf32' );
+
+    /**
      * Unique keys per table, read once per request (see get_unique_keys()).
      *
      * @var array
      */
     private $unique_keys = array();
+
+    /**
+     * The character set the connection returns text in, once read (see
+     * text_charset()); false until then, null when no value can be converted
+     * from it.
+     *
+     * @var string|false|null
+     */
+    private $results_charset = false;
+
+    /**
+     * Text values this request made UTF-8 (see make_utf8()).
+     *
+     * @var array
+     */
+    private $text_report = array(
+        'converted' => 0,
+        'replaced'  => 0,
+    );
 
     /**
      * Table prefixes of OTHER WordPress sites that share this database (1.0.7).
@@ -124,6 +156,13 @@ class Hostney_DB_Export {
             // phpcs:enable WordPress.DB.PreparedSQLPlaceholders.UnquotedComplexPlaceholder
             $create_statement = isset( $create_result['Create Table'] ) ? $create_result['Create Table'] : null;
 
+            // 1.0.9: a definition read through a connection in another character
+            // set (comments, ENUM values, defaults) is made UTF-8 like a row value.
+            if ( is_string( $create_statement ) && ! self::is_utf8( $create_statement ) ) {
+                $converted        = $this->convert_to_utf8( array( $create_statement ) );
+                $create_statement = isset( $converted[0] ) ? $converted[0] : self::replace_invalid_utf8( $create_statement );
+            }
+
             $tables[] = array(
                 'name'             => $table_name,
                 'rows'             => intval( $row['Rows'] ),
@@ -166,6 +205,13 @@ class Hostney_DB_Export {
 
         // phpcs:ignore Squiz.PHP.DiscouragedFunctions.Discouraged -- required for large table exports on shared hosting with short max_execution_time
         @set_time_limit( 120 );
+
+        // The counts in the answer are this attempt's (the REST route asks again
+        // with fewer rows when an attempt throws).
+        $this->text_report = array(
+            'converted' => 0,
+            'replaced'  => 0,
+        );
 
         // Defense in depth: reject table names with unexpected characters
         if ( ! preg_match( '/^[a-zA-Z0-9_]+$/', $table ) ) {
@@ -220,19 +266,21 @@ class Hostney_DB_Export {
         // Fetch rows using primary key pagination.
         //
         // Table and column names are interpolated into the SQL string because
-        // $wpdb->prepare() does not support identifier placeholders. Both values
-        // are validated before reaching this point:
+        // $wpdb->prepare() does not support identifier placeholders:
         //   1. $table passes a strict regex check (/^[a-zA-Z0-9_]+$/) above
         //   2. $table is verified against the SHOW TABLES allowlist above
-        //   3. $primary_key comes from SHOW COLUMNS output for the validated table
+        //   3. $primary_key comes from SHOW COLUMNS output for the validated table,
+        //      and is quoted as an identifier (1.0.9: a backtick in a column name
+        //      is doubled, as MySQL reads it, instead of ending the name early).
         //
         // All user-supplied values (last_id, limit) use %d placeholders via prepare().
+        $pk = null === $primary_key ? '' : self::quote_identifier( $primary_key );
         // phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- migration export, caching not applicable
-        // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- $table and $primary_key validated above (regex + allowlist)
+        // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, PluginCheck.Security.DirectDB.UnescapedDBParameter -- $table validated above (regex + allowlist), $pk quoted as an identifier
         if ( $primary_key && $last_id > 0 ) {
             $rows = $wpdb->get_results(
                 $wpdb->prepare(
-                    "SELECT * FROM `{$table}` WHERE `{$primary_key}` > %d ORDER BY `{$primary_key}` ASC LIMIT %d",
+                    "SELECT * FROM `{$table}` WHERE {$pk} > %d ORDER BY {$pk} ASC LIMIT %d",
                     $last_id,
                     $limit
                 ),
@@ -241,7 +289,7 @@ class Hostney_DB_Export {
         } elseif ( $primary_key ) {
             $rows = $wpdb->get_results(
                 $wpdb->prepare(
-                    "SELECT * FROM `{$table}` ORDER BY `{$primary_key}` ASC LIMIT %d",
+                    "SELECT * FROM `{$table}` ORDER BY {$pk} ASC LIMIT %d",
                     $limit
                 ),
                 ARRAY_A
@@ -268,6 +316,7 @@ class Hostney_DB_Export {
             return $this->query_failed( $table );
         }
 
+        $rows = $this->make_utf8( $rows, $binary_columns );
         $rows = $this->encode_binary_columns( $rows, $binary_columns );
 
         // Determine last_id for next page
@@ -293,7 +342,7 @@ class Hostney_DB_Export {
             'has_more' => $has_more,
             'count'    => count( $rows ),
             'paging'   => $primary_key ? 'id' : 'offset',
-        );
+        ) + $this->text_fields();
     }
 
     /**
@@ -356,6 +405,7 @@ class Hostney_DB_Export {
             }
         }
 
+        $rows = $this->make_utf8( $rows, $binary_columns );
         $rows = $this->encode_binary_columns( $rows, $binary_columns );
 
         return array(
@@ -368,7 +418,7 @@ class Hostney_DB_Export {
             'count'       => count( $rows ),
             'paging'      => 'key',
             'next_cursor' => $next_cursor,
-        );
+        ) + $this->text_fields();
     }
 
     /**
@@ -671,6 +721,242 @@ class Hostney_DB_Export {
         }
 
         return ' ORDER BY ' . implode( ', ', $order );
+    }
+
+    /**
+     * Rows whose every text value is UTF-8 (1.0.9).
+     *
+     * JSON carries UTF-8 only. A value the database connection returns in
+     * another character set is not: a site whose wp-config.php sets DB_CHARSET
+     * to latin1 gets every accented letter that way, and any site can hold text
+     * imported from elsewhere. Up to 1.0.8 WordPress's wp_json_encode() swapped
+     * each byte of such a value it could not read for "?", silently.
+     *
+     * Such a value is now converted to UTF-8 by the database itself, with its own
+     * tables for the connection's character set, so it arrives as the same text.
+     * A value that cannot be converted keeps its length instead: each byte that
+     * is not UTF-8 is replaced with "?", as before. That is PHP-serialized data
+     * (a conversion changes the byte lengths its "s:N" entries store, and
+     * WordPress could no longer read the value at all) and bytes the connection's
+     * character set cannot explain. The answer counts both (text_fields()), so
+     * Hostney can say what happened.
+     *
+     * Binary columns are left alone: they travel base64-encoded.
+     *
+     * @param array $rows           Rows as read from the table
+     * @param array $binary_columns Column names
+     * @return array
+     */
+    private function make_utf8( $rows, $binary_columns ) {
+        if ( empty( $rows ) ) {
+            return $rows;
+        }
+
+        $skip  = array_flip( $binary_columns );
+        $cells = array();
+        foreach ( $rows as $i => $row ) {
+            foreach ( $row as $column => $value ) {
+                if ( is_string( $value ) && ! isset( $skip[ $column ] ) && ! self::is_utf8( $value ) ) {
+                    $cells[] = array( $i, $column );
+                }
+            }
+        }
+        if ( empty( $cells ) ) {
+            return $rows;
+        }
+
+        $convert = array();
+        foreach ( $cells as $n => $cell ) {
+            $value = $rows[ $cell[0] ][ $cell[1] ];
+            if ( ! is_serialized( $value ) ) {
+                $convert[ $n ] = $value;
+            }
+        }
+        $converted = $this->convert_to_utf8( $convert );
+
+        foreach ( $cells as $n => $cell ) {
+            if ( isset( $converted[ $n ] ) ) {
+                $rows[ $cell[0] ][ $cell[1] ] = $converted[ $n ];
+                $this->text_report['converted']++;
+            } else {
+                $rows[ $cell[0] ][ $cell[1] ] = self::replace_invalid_utf8( $rows[ $cell[0] ][ $cell[1] ] );
+                $this->text_report['replaced']++;
+            }
+        }
+
+        return $rows;
+    }
+
+    /**
+     * Ask the database to convert text from the connection's character set to
+     * UTF-8, in as few queries as the values' size allows.
+     *
+     * The values go in and come back as hex, so neither direction depends on
+     * the connection's character set.
+     *
+     * @param string[] $values Key => text in the connection's character set
+     * @return string[] Key => UTF-8 text, for the values that converted
+     */
+    private function convert_to_utf8( $values ) {
+        $out     = array();
+        $charset = $this->text_charset();
+        if ( null === $charset || empty( $values ) ) {
+            return $out;
+        }
+
+        $batch = array();
+        $bytes = 0;
+        foreach ( $values as $key => $value ) {
+            if ( ! empty( $batch ) && $bytes + strlen( $value ) > self::CONVERT_BATCH_BYTES ) {
+                $out  += $this->convert_batch( $batch, $charset );
+                $batch = array();
+                $bytes = 0;
+            }
+            $batch[ $key ] = $value;
+            $bytes        += strlen( $value );
+        }
+        $out += $this->convert_batch( $batch, $charset );
+
+        return $out;
+    }
+
+    /**
+     * One conversion query (see convert_to_utf8()).
+     *
+     * @param string[] $batch   Key => text in $charset
+     * @param string   $charset text_charset() result
+     * @return string[] Key => UTF-8 text, for the values that converted
+     */
+    private function convert_batch( $batch, $charset ) {
+        global $wpdb;
+
+        $out = array();
+        if ( empty( $batch ) ) {
+            return $out;
+        }
+
+        // Each expression gets its own name: $wpdb hands a row over as an object
+        // keyed by column name, and two equal values would make two equal names -
+        // one value lost, and every later one moved onto the wrong cell.
+        $hexes   = array();
+        $columns = array();
+        foreach ( $batch as $value ) {
+            $columns[] = "HEX(CONVERT(CONVERT(UNHEX(%s) USING {$charset}) USING utf8mb4)) AS c" . count( $hexes );
+            $hexes[]   = bin2hex( $value );
+        }
+        $select = implode( ', ', $columns );
+
+        // $charset is a character set name the server reported, held to
+        // /^[a-z0-9]+$/ (text_charset()); every value is a %s placeholder.
+        // phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- a conversion, nothing to cache
+        // phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, PluginCheck.Security.DirectDB.UnescapedDBParameter -- the character set name is validated, values are placeholders (built into $select)
+        $answer = $wpdb->get_row( $wpdb->prepare( "SELECT {$select}", $hexes ), ARRAY_N );
+        // phpcs:enable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+        // phpcs:enable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, PluginCheck.Security.DirectDB.UnescapedDBParameter
+
+        // One answer per value, or none is trusted.
+        if ( $wpdb->last_error || ! is_array( $answer ) || count( $answer ) !== count( $batch ) ) {
+            return $out;
+        }
+
+        $i = 0;
+        foreach ( $batch as $key => $value ) {
+            $hex = isset( $answer[ $i ] ) ? $answer[ $i ] : null;
+            $i++;
+            if ( ! is_string( $hex ) || 1 !== preg_match( '/^(?:[0-9A-Fa-f]{2})*$/D', $hex ) ) {
+                continue;
+            }
+            $text = '' === $hex ? '' : hex2bin( $hex );
+            if ( false !== $text && self::is_utf8( $text ) ) {
+                $out[ $key ] = $text;
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * The character set the connection returns text in, when a value that is
+     * not UTF-8 can be converted from it; null otherwise.
+     *
+     * @return string|null
+     */
+    private function text_charset() {
+        global $wpdb;
+
+        if ( false === $this->results_charset ) {
+            // A disable / enable pair, not phpcs:ignore: after a phpcs:enable of
+            // these codes earlier in the file, PHPCS no longer honours an ignore.
+            // phpcs:disable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- the connection's own setting, read once per request
+            $value = $wpdb->get_var( 'SELECT @@character_set_results' );
+            // phpcs:enable WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+            $value = is_string( $value ) ? strtolower( $value ) : '';
+
+            $this->results_charset = ( 1 === preg_match( '/^[a-z0-9]{1,32}$/D', $value )
+                && ! in_array( $value, self::UNCONVERTIBLE_CHARSETS, true ) ) ? $value : null;
+        }
+
+        return $this->results_charset;
+    }
+
+    /**
+     * What make_utf8() did, for the answer: `text` only when it changed a value.
+     *
+     * @return array
+     */
+    private function text_fields() {
+        if ( 0 === $this->text_report['converted'] && 0 === $this->text_report['replaced'] ) {
+            return array();
+        }
+
+        return array(
+            'text' => array(
+                'charset'   => null === $this->results_charset || false === $this->results_charset ? '' : $this->results_charset,
+                'converted' => $this->text_report['converted'],
+                'replaced'  => $this->text_report['replaced'],
+            ),
+        );
+    }
+
+    /**
+     * @param string $value
+     * @return bool
+     */
+    private static function is_utf8( $value ) {
+        return 1 === preg_match( '//u', $value );
+    }
+
+    /**
+     * $value with each byte that is not part of a UTF-8 character replaced
+     * with "?" - one for one, so the value keeps its length in bytes.
+     *
+     * @param string $value
+     * @return string
+     */
+    public static function replace_invalid_utf8( $value ) {
+        $replaced = preg_replace(
+            '/(?:[\xC2-\xDF][\x80-\xBF]|\xE0[\xA0-\xBF][\x80-\xBF]|[\xE1-\xEC\xEE\xEF][\x80-\xBF]{2}|\xED[\x80-\x9F][\x80-\xBF]'
+            . '|\xF0[\x90-\xBF][\x80-\xBF]{2}|[\xF1-\xF3][\x80-\xBF]{3}|\xF4[\x80-\x8F][\x80-\xBF]{2})(*SKIP)(*FAIL)|[\x80-\xFF]/',
+            '?',
+            $value
+        );
+
+        if ( ! is_string( $replaced ) || ! self::is_utf8( $replaced ) ) {
+            // Should the pattern ever fail: every byte above ASCII, still one for one.
+            $replaced = preg_replace( '/[\x80-\xFF]/', '?', $value );
+        }
+
+        return $replaced;
+    }
+
+    /**
+     * A column name as a MySQL identifier: in backticks, a backtick doubled.
+     *
+     * @param string $name
+     * @return string
+     */
+    private static function quote_identifier( $name ) {
+        return '`' . str_replace( '`', '``', (string) $name ) . '`';
     }
 
     /**

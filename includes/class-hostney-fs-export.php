@@ -166,7 +166,7 @@ class Hostney_FS_Export {
     /**
      * Files to exclude from migration
      */
-    private $excluded_files = array(
+    const EXCLUDED_FILES = array(
         'error_log',
         'debug.log',
         '.DS_Store',
@@ -176,9 +176,25 @@ class Hostney_FS_Export {
     /**
      * File extensions to exclude
      */
-    private $excluded_extensions = array(
+    const EXCLUDED_EXTENSIONS = array(
         'log',
     );
+
+    /**
+     * Is a file left out of the migration by its name? The one rule for the
+     * file list, the fast-transfer parts (both built from it) and the size
+     * estimate sent at Connect (Hostney_Metadata, 1.0.9 - it counted these).
+     *
+     * @param string $name The file's own name.
+     * @return bool
+     */
+    public static function is_excluded_file( $name ) {
+        if ( in_array( $name, self::EXCLUDED_FILES, true ) ) {
+            return true;
+        }
+
+        return in_array( strtolower( pathinfo( $name, PATHINFO_EXTENSION ) ), self::EXCLUDED_EXTENSIONS, true );
+    }
 
     /**
      * Scan WordPress directory and return file list with metadata
@@ -285,14 +301,8 @@ class Hostney_FS_Export {
             );
         }
 
-        // Check excluded files
-        if ( in_array( $entry, $this->excluded_files, true ) ) {
-            return null;
-        }
-
-        // Check excluded extensions
-        $extension = strtolower( pathinfo( $entry, PATHINFO_EXTENSION ) );
-        if ( in_array( $extension, $this->excluded_extensions, true ) ) {
+        // Excluded files and extensions
+        if ( self::is_excluded_file( $entry ) ) {
             return null;
         }
 

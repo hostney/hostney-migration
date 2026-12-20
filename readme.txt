@@ -4,7 +4,7 @@ Tags: migration, hosting, transfer, move, import
 Requires at least: 5.0
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.0.8
+Stable tag: 1.0.9
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -71,7 +71,7 @@ When you create the migration token in the Hostney control panel you choose how 
 
 = Where are the parts kept, and who can read them? =
 
-In a folder with a random name, outside your WordPress folder when your host allows it and in wp-content otherwise. The folder refuses visitors (rules for Apache and IIS, and an empty index page), and only Hostney can read a part, through the same signed requests as everything else. The folder is deleted when the migration is over, when the connection ends for any reason, when the plugin is deactivated, and on its own two hours after the last part was packed.
+In a folder with a random name, outside your WordPress folder when your host allows it and in wp-content otherwise. The folder carries deny rules that Apache, LiteSpeed and IIS obey, and an empty index page. Nginx does not read such rules, so on an nginx server whose parts have to go into wp-content, what keeps a visitor out is that the folder's name and each part's name are long random values nobody can guess. Hostney reads a part through the same signed requests as everything else. The folder is deleted when the migration is over, when the connection ends for any reason, when the plugin is deactivated, and on its own two hours after the last part was packed.
 
 = What data is sent to Hostney when I connect? =
 
@@ -98,6 +98,22 @@ No. When the migration completes, fails for good or is cancelled, and when its t
 Yes. The plugin supports optional base64 encoding of request and response bodies to prevent WAF false positives on SQL or PHP content in migration data. This is handled automatically by the Hostney worker.
 
 == Changelog ==
+
+= 1.0.9 =
+* Fixed: text your database hands over in a character set other than UTF-8 (on a site
+  whose wp-config.php sets DB_CHARSET to latin1, for example) arrived at Hostney with
+  each accented letter replaced by "?". Your database now converts it to UTF-8 before it
+  is sent, and the table definitions too. A value that cannot be converted, such as
+  PHP-serialized data, still has those characters replaced so WordPress can read it,
+  and Hostney's migration log now says how many there were.
+* Fixed: a table whose primary key column has a backtick in its name could not be
+  exported.
+* Fixed: the file count and size sent when you connect included log files and system
+  files (.DS_Store, Thumbs.db) that are never copied.
+* Fixed: a malformed request could end in a PHP error instead of a clear refusal.
+* Changed: the admin screen no longer loads its font from Google Fonts. It uses the same
+  system font as the rest of wp-admin.
+* Changed: the FAQ now says how the fast-transfer folder is protected on nginx servers.
 
 = 1.0.8 =
 * Added: fast transfer. When you choose it in the Hostney control panel, the plugin packs
@@ -189,6 +205,9 @@ Yes. The plugin supports optional base64 encoding of request and response bodies
 * Admin UI with system requirement checks
 
 == Upgrade Notice ==
+
+= 1.0.9 =
+Fixes accented letters arriving as "?" from sites whose database connection is not UTF-8, and several smaller issues found in a review. Update before you migrate.
 
 = 1.0.8 =
 Adds fast transfer: your files are packed into compressed parts, so a site with many small files moves in minutes instead of hours. Update before you migrate.

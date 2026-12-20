@@ -753,8 +753,12 @@ class Hostney_FS_Archive {
             if ( ! @mkdir( $dir, 0700 ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_mkdir
                 continue;
             }
-            // Refused to a visitor however the web server is set up: Apache
-            // (both access syntaxes), IIS, and an index for the rest.
+            // Deny rules for the web servers that read them from the folder -
+            // Apache and LiteSpeed (both access syntaxes), IIS - and an index
+            // page against a listing. Nginx reads neither rule: where the folder
+            // had to go into wp-content on an nginx server, what keeps a visitor
+            // out is that the folder's name and each part's name are random
+            // (128 and 64 bits).
             $guards = array(
                 '.htaccess'  => "<IfModule mod_authz_core.c>\nRequire all denied\n</IfModule>\n<IfModule !mod_authz_core.c>\nOrder allow,deny\nDeny from all\n</IfModule>\n",
                 'web.config' => "<?xml version=\"1.0\"?>\n<configuration><system.webServer><authorization><deny users=\"*\" /></authorization></system.webServer></configuration>\n",

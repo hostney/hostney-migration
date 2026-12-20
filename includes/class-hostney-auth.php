@@ -217,7 +217,9 @@ class Hostney_Auth {
         $decoded_body = json_decode( $body_string, true );
 
         if ( is_array( $decoded_body ) && isset( $decoded_body['_b64'] ) && count( $decoded_body ) === 1 ) {
-            $original_json = base64_decode( $decoded_body['_b64'], true );
+            // 1.0.9: a number or a list here used to reach base64_decode() and
+            // end the request with a PHP error instead of this 400.
+            $original_json = is_string( $decoded_body['_b64'] ) ? base64_decode( $decoded_body['_b64'], true ) : false;
             if ( $original_json === false ) {
                 return new WP_Error(
                     'hostney_invalid_body',
