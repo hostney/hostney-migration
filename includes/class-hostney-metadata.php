@@ -203,7 +203,7 @@ class Hostney_Metadata {
                 if ( ! Hostney_FS_Export::skip_directory( $dir, $entry ) ) {
                     $this->count_directory( $full_path, $count, $size, $max );
                 }
-            } elseif ( ! Hostney_FS_Export::is_excluded_file( $entry ) ) {
+            } elseif ( is_file( $full_path ) && ! Hostney_FS_Export::is_excluded_file( $entry ) ) {
                 // Log files and system files are not copied either (1.0.9).
                 $count++;
                 $file_size = @filesize( $full_path );

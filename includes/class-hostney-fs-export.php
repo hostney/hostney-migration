@@ -312,6 +312,12 @@ class Hostney_FS_Export {
             return null;
         }
 
+        // Only a real file has contents to copy. Opening a named pipe waits, without
+        // any time limit, for somebody who writes into it.
+        if ( 0100000 !== ( $stat['mode'] & 0170000 ) ) {
+            return null;
+        }
+
         return array(
             'path'  => $relative_path,
             'type'  => 'file',
