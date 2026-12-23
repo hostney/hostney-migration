@@ -51,6 +51,7 @@ The following are excluded from file migration automatically:
 - Node modules
 - `.git` directories
 - `.DS_Store`, `Thumbs.db`, and similar system files
+- Named pipes and sockets, which have no contents to copy (since 1.0.10; before, they were listed as empty files)
 
 ## REST API endpoints
 

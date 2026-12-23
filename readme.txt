@@ -4,7 +4,7 @@ Tags: migration, hosting, transfer, move, import
 Requires at least: 5.0
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.0.9
+Stable tag: 1.0.10
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -40,6 +40,7 @@ Hostney is managed hosting for WordPress, with bot protection, daily backups and
 * Log files
 * Backup folders directly inside wp-content (UpdraftPlus, All-in-One WP Migration, and folders whose name starts with "backup")
 * Node modules and .git directories
+* Named pipes and sockets, which have no contents to copy
 
 Folders inside your plugins and themes are always copied, whatever their name.
 
@@ -98,6 +99,11 @@ No. When the migration completes, fails for good or is cancelled, and when its t
 Yes. The plugin supports optional base64 encoding of request and response bodies to prevent WAF false positives on SQL or PHP content in migration data. This is handled automatically by the Hostney worker.
 
 == Changelog ==
+
+= 1.0.10 =
+* Fixed: a named pipe or a socket inside your WordPress folder was listed as an empty
+  file, and with fast transfer a named pipe could hold the migration up for several
+  minutes. Neither has contents to copy, so both are left out now.
 
 = 1.0.9 =
 * Fixed: text your database hands over in a character set other than UTF-8 (on a site
@@ -205,6 +211,9 @@ Yes. The plugin supports optional base64 encoding of request and response bodies
 * Admin UI with system requirement checks
 
 == Upgrade Notice ==
+
+= 1.0.10 =
+Named pipes and sockets in your WordPress folder no longer hold up a migration. Update before you migrate.
 
 = 1.0.9 =
 Fixes accented letters arriving as "?" from sites whose database connection is not UTF-8, and several smaller issues found in a review. Update before you migrate.
